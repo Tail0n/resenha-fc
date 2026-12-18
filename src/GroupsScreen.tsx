@@ -1,8 +1,8 @@
 // src/GroupsScreen.tsx
 // Tela exibida logo após o Login/Cadastro no Resenha FC.
 // Diferencia as permissões:
-// - PRESIDENTE: Pode CRIAR novos grupos de baba e também entrar em grupos existentes.
-// - JOGADOR: Pode ENTRAR em grupos existentes usando um código de convite.
+// - PRESIDENTE: Cria novos grupos definindo a modalidade e a quantidade de jogadores por time (com goleiro).
+// - JOGADOR: Entra em grupos existentes usando um código de convite.
 
 import React, { useState } from 'react';
 import {
@@ -36,8 +36,9 @@ export interface BabaGroup {
   name: string;
   code: string;
   modality: 'FIELD' | 'COURT'; // Campo ou Quadra
+  playersPerTeam: number; // Quantidade de jogadores por time (contando com o goleiro)
   membersCount: number;
-  isPresident: boolean; // Se o usuário logado é o presidente deste grupo
+  isPresident: boolean;
 }
 
 interface GroupsScreenProps {
@@ -45,11 +46,18 @@ interface GroupsScreenProps {
   onToggleTheme: () => void;
   userData: UserSetupData;
   groups: BabaGroup[];
-  onCreateGroup: (name: string, modality: 'FIELD' | 'COURT') => void;
+  onCreateGroup: (
+    name: string,
+    modality: 'FIELD' | 'COURT',
+    playersPerTeam: number
+  ) => void;
   onJoinGroup: (code: string) => void;
   onSelectGroup: (group: BabaGroup) => void;
   onLogout: () => void;
 }
+
+// Opções rápidas de tamanho de time (contando com goleiro)
+const QUICK_TEAM_SIZES = [5, 6, 7, 8, 9, 11];
 
 export function GroupsScreen({
   themeMode,
@@ -68,8 +76,9 @@ export function GroupsScreen({
   const [createModalVisible, setCreateModalVisible] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupModality, setNewGroupModality] = useState<'FIELD' | 'COURT'>('FIELD');
+  const [playersPerTeam, setPlayersPerTeam] = useState<number>(6); // Padrão 6 (5 na linha + 1 goleiro)
 
-  // Controle do Modal de "Entrar com Código" (Jogador e Presidente)
+  // Controle do Modal de "Entrar com Código"
   const [joinModalVisible, setJoinModalVisible] = useState(false);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
 
@@ -78,7 +87,12 @@ export function GroupsScreen({
       Alert.alert('Nome obrigatório', 'Digite o nome do seu baba (ex: Baba de Quarta).');
       return;
     }
-    onCreateGroup(newGroupName.trim(), newGroupModality);
+    if (playersPerTeam < 2 || playersPerTeam > 15) {
+      Alert.alert('Quantidade inválida', 'Escolha entre 2 e 15 jogadores por time.');
+      return;
+    }
+
+    onCreateGroup(newGroupName.trim(), newGroupModality, playersPerTeam);
     setNewGroupName('');
     setCreateModalVisible(false);
   };
@@ -158,13 +172,12 @@ export function GroupsScreen({
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        {/* AÇÕES DE GRUPO (Diferenciadas por Perfil) */}
+        {/* AÇÕES DE GRUPO */}
         <Text style={[styles.sectionTitle, { color: colors.text }]}>
           Acesso aos Babas
         </Text>
 
         <View style={styles.actionsGrid}>
-          {/* Botão Criar Baba: Aparece APENAS para quem cadastrou como Presidente */}
           {isPresidentAccount && (
             <TouchableOpacity
               onPress={() => setCreateModalVisible(true)}
@@ -190,7 +203,6 @@ export function GroupsScreen({
             </TouchableOpacity>
           )}
 
-          {/* Botão Entrar com Código: Aparece para Jogador e Presidente */}
           <TouchableOpacity
             onPress={() => setJoinModalVisible(true)}
             style={[
@@ -248,12 +260,7 @@ export function GroupsScreen({
                 <View
                   style={[
                     styles.groupIconBox,
-                    {
-                      backgroundColor:
-                        group.modality === 'FIELD'
-                          ? colors.surfaceHighlight
-                          : colors.surfaceHighlight,
-                    },
+                    { backgroundColor: colors.surfaceHighlight },
                   ]}
                 >
                   <Trophy
@@ -282,7 +289,8 @@ export function GroupsScreen({
                         },
                       ]}
                     >
-                      {group.modality === 'FIELD' ? 'Campo / Society' : 'Quadra'}
+                      {group.modality === 'FIELD' ? 'Campo' : 'Quadra'} (
+                      {group.playersPerTeam || 6}x{group.playersPerTeam || 6})
                     </Text>
                     <Text style={{ color: colors.textMuted }}>•</Text>
                     <Users size={13} color={colors.textMuted} />
@@ -292,7 +300,7 @@ export function GroupsScreen({
                   </View>
                   <Text style={[styles.codeLabel, { color: colors.textMuted }]}>
                     Código: <Text style={{ fontWeight: '800' }}>{group.code}</Text>
-                    {group.isPresident ? ' • Você é Presidente' : ''}
+                    {group.isPresident ? ' • Presidente' : ''}
                   </Text>
                 </View>
               </View>
@@ -316,8 +324,8 @@ export function GroupsScreen({
               Criar Novo Baba
             </Text>
             <Text style={[styles.modalDesc, { color: colors.textMuted }]}>
-              Defina o nome e o tipo de piso. Um código de convite será gerado
-              automaticamente.
+              Configure o nome, o piso e quantos jogadores jogam por time (já
+              contando com o goleiro).
             </Text>
 
             <TextInput
@@ -340,7 +348,10 @@ export function GroupsScreen({
             </Text>
             <View style={styles.modalityPickerRow}>
               <TouchableOpacity
-                onPress={() => setNewGroupModality('FIELD')}
+                onPress={() => {
+                  setNewGroupModality('FIELD');
+                  setPlayersPerTeam(6);
+                }}
                 style={[
                   styles.modalityOption,
                   {
@@ -365,7 +376,10 @@ export function GroupsScreen({
               </TouchableOpacity>
 
               <TouchableOpacity
-                onPress={() => setNewGroupModality('COURT')}
+                onPress={() => {
+                  setNewGroupModality('COURT');
+                  setPlayersPerTeam(5);
+                }}
                 style={[
                   styles.modalityOption,
                   {
@@ -388,18 +402,72 @@ export function GroupsScreen({
               </TouchableOpacity>
             </View>
 
+            {/* NOVO CAMPO: QUANTIDADE DE JOGADORES POR TIME (COM GOLEIRO) */}
+            <Text style={[styles.modalLabel, { color: colors.text }]}>
+              Jogadores por time (contando com o goleiro):
+            </Text>
+            <View style={styles.sizeGrid}>
+              {QUICK_TEAM_SIZES.map((size) => {
+                const isSelected = playersPerTeam === size;
+                return (
+                  <TouchableOpacity
+                    key={size}
+                    onPress={() => setPlayersPerTeam(size)}
+                    style={[
+                      styles.sizeChip,
+                      {
+                        backgroundColor: isSelected
+                          ? colors.primary
+                          : colors.surfaceHighlight,
+                        borderColor: isSelected ? colors.primary : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontWeight: '900',
+                        fontSize: 15,
+                        color: isSelected
+                          ? colors.primaryForeground
+                          : colors.text,
+                      }}
+                    >
+                      {size}x{size}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 10,
+                        color: isSelected
+                          ? colors.primaryForeground
+                          : colors.textMuted,
+                      }}
+                    >
+                      {size - 1} + GOL
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
             <View style={styles.modalActions}>
               <TouchableOpacity
                 onPress={() => setCreateModalVisible(false)}
-                style={[styles.modalBtn, { backgroundColor: colors.surfaceHighlight }]}
+                style={[
+                  styles.modalBtn,
+                  { backgroundColor: colors.surfaceHighlight },
+                ]}
               >
-                <Text style={{ color: colors.text, fontWeight: '700' }}>Cancelar</Text>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
+                  Cancelar
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={handleConfirmCreate}
                 style={[styles.modalBtn, { backgroundColor: colors.primary }]}
               >
-                <Text style={{ color: colors.primaryForeground, fontWeight: '800' }}>
+                <Text
+                  style={{ color: colors.primaryForeground, fontWeight: '800' }}
+                >
                   Criar Grupo
                 </Text>
               </TouchableOpacity>
@@ -408,7 +476,7 @@ export function GroupsScreen({
         </View>
       </Modal>
 
-      {/* MODAL 2: ENTRAR COM CÓDIGO (Jogador e Presidente) */}
+      {/* MODAL 2: ENTRAR COM CÓDIGO */}
       <Modal visible={joinModalVisible} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View
@@ -444,15 +512,22 @@ export function GroupsScreen({
             <View style={styles.modalActions}>
               <TouchableOpacity
                 onPress={() => setJoinModalVisible(false)}
-                style={[styles.modalBtn, { backgroundColor: colors.surfaceHighlight }]}
+                style={[
+                  styles.modalBtn,
+                  { backgroundColor: colors.surfaceHighlight },
+                ]}
               >
-                <Text style={{ color: colors.text, fontWeight: '700' }}>Cancelar</Text>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
+                  Cancelar
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={handleConfirmJoin}
                 style={[styles.modalBtn, { backgroundColor: colors.primary }]}
               >
-                <Text style={{ color: colors.primaryForeground, fontWeight: '800' }}>
+                <Text
+                  style={{ color: colors.primaryForeground, fontWeight: '800' }}
+                >
                   Entrar
                 </Text>
               </TouchableOpacity>
@@ -543,21 +618,34 @@ const styles = StyleSheet.create({
   },
   modalCard: { borderRadius: 18, borderWidth: 1, padding: 20 },
   modalTitle: { fontSize: 18, fontWeight: '800', marginBottom: 8 },
-  modalDesc: { fontSize: 13.5, lineHeight: 19, marginBottom: 16 },
+  modalDesc: { fontSize: 13, lineHeight: 18, marginBottom: 14 },
   modalLabel: { fontSize: 13, fontWeight: '700', marginBottom: 8 },
   modalInput: {
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 11,
     fontSize: 15,
-    marginBottom: 16,
+    marginBottom: 14,
   },
-  modalityPickerRow: { flexDirection: 'row', gap: 10, marginBottom: 20 },
+  modalityPickerRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
   modalityOption: {
     flex: 1,
-    paddingVertical: 12,
+    paddingVertical: 11,
     borderRadius: 12,
+    alignItems: 'center',
+  },
+  sizeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 20,
+  },
+  sizeChip: {
+    width: '31%',
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
     alignItems: 'center',
   },
   modalActions: { flexDirection: 'row', gap: 10 },

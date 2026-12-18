@@ -1,27 +1,30 @@
 // App.tsx
 // Controlador principal do Resenha FC.
-// Gerencia o fluxo completo:
-// 1. Apresentação em carrossel (1º acesso)
-// 2. Login / Cadastro
-// 3. Tela de Grupos (pós-login, diferenciando Presidente vs Jogador)
-// 4. Painel do Baba selecionado
+// Gerencia os fluxos separados de:
+// - PRESIDENTE: PresidentGroupsScreen -> PresidentGroupDetailScreen
+// - JOGADOR: PlayerGroupsScreen -> PlayerGroupDetailScreen / PlayerHistoryScreen
 
 import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  ActivityIndicator,
-  Alert,
-} from 'react-native';
+import { View, StyleSheet, ActivityIndicator, Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { AppTheme, ThemeMode } from './src/theme';
 import { WelcomeScreen } from './src/WelcomeScreen';
 import { LoginScreen } from './src/LoginScreen';
-import { OnboardingScreen, UserSetupData } from './src/OnboardingScreen';
-import { GroupsScreen, BabaGroup } from './src/GroupsScreen';
+import {
+  OnboardingScreen,
+  UserSetupData,
+  Position,
+} from './src/OnboardingScreen';
+import {
+  PresidentGroupsScreen,
+  BabaGroup,
+  DrawRule,
+} from './src/PresidentGroupsScreen';
+import { PresidentGroupDetailScreen } from './src/PresidentGroupDetailScreen';
+import { PlayerGroupsScreen } from './src/PlayerGroupsScreen';
+import { PlayerGroupDetailScreen } from './src/PlayerGroupDetailScreen';
+import { PlayerHistoryScreen } from './src/PlayerHistoryScreen';
 
 // Chaves de armazenamento permanente no celular
 const STORAGE_KEYS = {
@@ -31,21 +34,24 @@ const STORAGE_KEYS = {
   USER_GROUPS: '@resenha_fc_user_groups',
 };
 
-type AppStep = 'WELCOME' | 'LOGIN' | 'REGISTER' | 'GROUPS' | 'GROUP_DETAIL';
+type AppStep =
+  | 'WELCOME'
+  | 'LOGIN'
+  | 'REGISTER'
+  | 'GROUPS'
+  | 'GROUP_DETAIL'
+  | 'PLAYER_HISTORY';
 
 export default function App() {
   const [isLoadingStorage, setIsLoadingStorage] = useState(true);
   const [themeMode, setThemeMode] = useState<ThemeMode>('dark');
   const [currentStep, setCurrentStep] = useState<AppStep>('WELCOME');
 
-  // Dados do usuário logado
   const [userData, setUserData] = useState<UserSetupData | null>(null);
-
-  // Lista de grupos do usuário e qual grupo ele abriu no momento
   const [groups, setGroups] = useState<BabaGroup[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<BabaGroup | null>(null);
 
-  // 1. Restaura tema, sessão e grupos salvos ao abrir o app
+  // Restaura tema, sessão e grupos salvos ao abrir o app
   useEffect(() => {
     const restoreAppState = async () => {
       try {
@@ -83,7 +89,6 @@ export default function App() {
     restoreAppState();
   }, []);
 
-  // Salva lista de grupos sempre que mudar
   const saveGroups = async (updatedGroups: BabaGroup[]) => {
     setGroups(updatedGroups);
     try {
@@ -145,28 +150,61 @@ export default function App() {
     try {
       await AsyncStorage.setItem(STORAGE_KEYS.USER_SESSION, JSON.stringify(data));
       await AsyncStorage.setItem(STORAGE_KEYS.HAS_SEEN_WELCOME, 'true');
+      await AsyncStorage.removeItem(STORAGE_KEYS.USER_GROUPS);
     } catch (error) {
       console.log('Erro ao salvar cadastro:', error);
     }
 
+    setGroups([]);
+    setSelectedGroup(null);
     setUserData(data);
     setCurrentStep('GROUPS');
   };
 
   const handleLogout = async () => {
     try {
-      await AsyncStorage.removeItem(STORAGE_KEYS.USER_SESSION);
+      await AsyncStorage.multiRemove([
+        STORAGE_KEYS.USER_SESSION,
+        STORAGE_KEYS.USER_GROUPS,
+        '@resenha_fc_saved_credentials',
+      ]);
     } catch (error) {
-      console.log('Erro ao sair:', error);
+      console.log('Erro ao limpar cache da conta:', error);
     }
 
     setUserData(null);
+    setGroups([]);
     setSelectedGroup(null);
     setCurrentStep('LOGIN');
   };
 
-  // PRESIDENTE: Cria um novo baba e gera um código de convite único
-  const handleCreateGroup = (name: string, modality: 'FIELD' | 'COURT') => {
+  // JOGADOR: Atualiza e salva a Posição Secundária no AsyncStorage
+  const handleUpdateSecondaryPosition = async (secondaryPosition: Position) => {
+    if (!userData) return;
+
+    const updatedUser = {
+      ...userData,
+      secondaryPosition,
+    } as UserSetupData;
+
+    setUserData(updatedUser);
+    try {
+      await AsyncStorage.setItem(
+        STORAGE_KEYS.USER_SESSION,
+        JSON.stringify(updatedUser)
+      );
+    } catch (error) {
+      console.log('Erro ao salvar posição secundária:', error);
+    }
+  };
+
+  // PRESIDENTE: Cria um novo baba com regras configuráveis
+  const handleCreateGroup = (
+    name: string,
+    modality: 'FIELD' | 'COURT',
+    playersPerTeam: number,
+    drawRule: DrawRule
+  ) => {
     const randomNum = Math.floor(100 + Math.random() * 900);
     const generatedCode = `RFC-${randomNum}`;
 
@@ -175,7 +213,9 @@ export default function App() {
       name,
       code: generatedCode,
       modality,
-      membersCount: 1, // Começa com o próprio presidente
+      playersPerTeam,
+      drawRule,
+      membersCount: 18,
       isPresident: true,
     };
 
@@ -183,25 +223,29 @@ export default function App() {
     saveGroups(updated);
     Alert.alert(
       'Baba Criado!',
-      `Grupo "${name}" criado com sucesso!\nCódigo de convite: ${generatedCode}`
+      `Grupo "${name}" (${playersPerTeam}x${playersPerTeam}) criado!\nCódigo de convite: ${generatedCode}`
     );
   };
 
-  // JOGADOR / PRESIDENTE: Entra em um grupo usando código de convite
+  // JOGADOR: Entra em um baba existente usando código de convite
   const handleJoinGroup = (code: string) => {
-    // Evita entrar duas vezes no mesmo grupo
     const alreadyIn = groups.find((g) => g.code === code);
     if (alreadyIn) {
-      Alert.alert('Já participa!', `Você já faz parte do grupo "${alreadyIn.name}".`);
+      Alert.alert(
+        'Já participa!',
+        `Você já faz parte do grupo "${alreadyIn.name}".`
+      );
       return;
     }
 
     const joinedGroup: BabaGroup = {
       id: String(Date.now()),
-      name: code === 'BABA26' ? 'Baba Oficial de Quarta' : `Baba (${code})`,
+      name: code === 'BABA26' ? 'Baba Oficial de Sábado' : `Baba (${code})`,
       code,
       modality: 'FIELD',
-      membersCount: 12,
+      playersPerTeam: 7,
+      drawRule: 'BOTH_OUT_OR_COIN',
+      membersCount: 11,
       isPresident: false,
     };
 
@@ -211,6 +255,7 @@ export default function App() {
   };
 
   const colors = AppTheme[themeMode];
+  const isPresident = userData?.role === 'PRESIDENT';
 
   if (isLoadingStorage) {
     return (
@@ -259,15 +304,14 @@ export default function App() {
         />
       )}
 
-      {/* 4. TELA DE GRUPOS PÓS-LOGIN */}
-      {currentStep === 'GROUPS' && userData && (
-        <GroupsScreen
+      {/* 4. TELA DE GRUPOS (Separada por Perfil) */}
+      {currentStep === 'GROUPS' && userData && isPresident && (
+        <PresidentGroupsScreen
           themeMode={themeMode}
           onToggleTheme={handleToggleTheme}
           userData={userData}
           groups={groups}
           onCreateGroup={handleCreateGroup}
-          onJoinGroup={handleJoinGroup}
           onSelectGroup={(group) => {
             setSelectedGroup(group);
             setCurrentStep('GROUP_DETAIL');
@@ -276,34 +320,63 @@ export default function App() {
         />
       )}
 
-      {/* 5. PAINEL INTERNO DO BABA SELECIONADO (Próximo passo!) */}
-      {currentStep === 'GROUP_DETAIL' && selectedGroup && (
-        <View style={[styles.detailBox, { backgroundColor: colors.background }]}>
-          <Text style={[styles.detailTitle, { color: colors.primary }]}>
-            {selectedGroup.name}
-          </Text>
-          <Text style={[styles.detailSub, { color: colors.text }]}>
-            Código: {selectedGroup.code} •{' '}
-            {selectedGroup.modality === 'FIELD' ? 'Campo / Society' : 'Quadra'}
-          </Text>
-          <Text style={[styles.detailInfo, { color: colors.textMuted }]}>
-            Permissão neste grupo:{' '}
-            {selectedGroup.isPresident ? 'Presidente (Admin)' : 'Jogador'}
-          </Text>
+      {currentStep === 'GROUPS' && userData && !isPresident && (
+        <PlayerGroupsScreen
+          themeMode={themeMode}
+          onToggleTheme={handleToggleTheme}
+          userData={userData}
+          groups={groups}
+          onJoinGroup={handleJoinGroup}
+          onSelectGroup={(group) => {
+            setSelectedGroup(group);
+            setCurrentStep('GROUP_DETAIL');
+          }}
+          onOpenHistory={() => setCurrentStep('PLAYER_HISTORY')}
+          onLogout={handleLogout}
+        />
+      )}
 
-          <TouchableOpacity
-            onPress={() => {
+      {/* 5. HISTÓRICO E POSIÇÃO SECUNDÁRIA (JOGADOR) */}
+      {currentStep === 'PLAYER_HISTORY' && userData && !isPresident && (
+        <PlayerHistoryScreen
+          themeMode={themeMode}
+          userData={userData}
+          groups={groups}
+          onUpdateSecondaryPosition={handleUpdateSecondaryPosition}
+          onBack={() => setCurrentStep('GROUPS')}
+        />
+      )}
+
+      {/* 6. PAINEL INTERNO DO BABA (Separado por Perfil) */}
+      {currentStep === 'GROUP_DETAIL' &&
+        selectedGroup &&
+        userData &&
+        isPresident && (
+          <PresidentGroupDetailScreen
+            themeMode={themeMode}
+            group={selectedGroup}
+            userData={userData}
+            onBack={() => {
               setSelectedGroup(null);
               setCurrentStep('GROUPS');
             }}
-            style={[styles.backBtn, { backgroundColor: colors.surfaceHighlight }]}
-          >
-            <Text style={{ color: colors.text, fontWeight: '700' }}>
-              ← Voltar para Meus Grupos
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
+          />
+        )}
+
+      {currentStep === 'GROUP_DETAIL' &&
+        selectedGroup &&
+        userData &&
+        !isPresident && (
+          <PlayerGroupDetailScreen
+            themeMode={themeMode}
+            group={selectedGroup}
+            userData={userData}
+            onBack={() => {
+              setSelectedGroup(null);
+              setCurrentStep('GROUPS');
+            }}
+          />
+        )}
     </View>
   );
 }
@@ -313,31 +386,5 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  detailBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  detailTitle: {
-    fontSize: 24,
-    fontWeight: '900',
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  detailSub: {
-    fontSize: 15,
-    fontWeight: '700',
-    marginBottom: 6,
-  },
-  detailInfo: {
-    fontSize: 13.5,
-    marginBottom: 24,
-  },
-  backBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderRadius: 12,
   },
 });
